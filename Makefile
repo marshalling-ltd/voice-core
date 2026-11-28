@@ -1,4 +1,4 @@
-.PHONY: code audit lint check fix nextest test nextest-cov test-cov clean upgrade requirements
+.PHONY: code audit lint docs check fix nextest test nextest-cov test-cov clean upgrade requirements
 
 # The same targets as voice-notes, so both repos are checked the same way.
 # Every cargo command uses --all-features so the `test-support` feature is built and tested too.
@@ -6,8 +6,8 @@
 # --- Developer targets (require extra tools; see `make requirements`) ---
 
 # Read-only: reports problems but never rewrites files. `git status` stays clean.
-# CI calls `lint`, `audit` and `nextest` directly, so local and CI checks are the same.
-code: audit lint
+# CI calls `lint`, `audit`, `docs` and `nextest` directly, so local and CI checks are the same.
+code: audit lint docs
 
 audit:
 	@echo "voice-core: supply chain check\n"
@@ -21,6 +21,11 @@ lint:
 	@rustup run nightly cargo fmt --all --check
 	@rustup run nightly cargo clippy --all-targets --all-features -- --deny warnings
 	@rustup run nightly cargo test --doc --all-features
+
+# Checks that the docs match the code (module tables, the menu). CI runs the same tests.
+docs:
+	@echo "voice-core: docs check\n"
+	@PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts
 
 # Mandatory before every push; CI runs the same checks on pull requests.
 # Applies `cargo fix` and `cargo fmt` first, so it may rewrite files.

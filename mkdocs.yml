@@ -1,0 +1,59 @@
+site_name: Voice Core
+site_description: The shared voice library behind Voice Notes - capture, playback, speech, models and the admin lock
+site_url: https://marshalling-ltd.github.io/voice-core/
+repo_url: https://github.com/marshalling-ltd/voice-core
+repo_name: marshalling-ltd/voice-core
+edit_uri: edit/master/docs/
+exclude_docs: |
+  requirements.txt
+copyright: Copyright &copy; 2026 Marshalling Ltd.
+
+theme:
+  name: material
+  logo: assets/logo.png
+  favicon: assets/logo.png
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - content.action.edit
+    - search.suggest
+  palette:
+    scheme: slate
+    primary: black
+    accent: lime
+
+plugins:
+  - search
+
+extra_css:
+  - assets/extra.css
+
+validation:
+  links:
+    anchors: warn
+    not_found: warn
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.keys
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+nav:
+  - Home: index.md
+  - Development:
+      - Architecture: architecture.md

@@ -39,6 +39,11 @@ jobs:
       - name: make lint
         run: make lint
 
+      # Same as `make docs` locally: the docs still match the modules in src/.
+      - name: make docs
+        if: runner.os == 'Linux'
+        run: make docs
+
   # Supply chain: advisories, licenses, unused dependencies, typos
   audit:
     runs-on: ubuntu-latest

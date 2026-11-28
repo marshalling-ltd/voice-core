@@ -1,11 +1,23 @@
+<div align="center">
+
+<img src="docs/assets/logo.png" alt="marshalling" width="120">
+
 # Voice Core
 
-The parts any voice app needs: microphone capture, playback, speech and transcription, model
-downloads, the model catalogue, hardware detection and the admin lock (face, voice and PIN).
+**The parts any voice app needs, in one Rust library.**
 
-Nothing here knows what the app is for. Apps build their screens and conversations on top.
+Microphone capture, playback, speech and transcription, model downloads, the model catalogue, hardware detection and the admin lock (face, voice and PIN). Nothing here knows what the app is for; apps build their screens and conversations on top.
 
-## Use it
+[**📖 Documentation**](https://marshalling-ltd.github.io/voice-core/)
+
+[![codecov](https://codecov.io/gh/marshalling-ltd/voice-core/graph/badge.svg)](https://codecov.io/gh/marshalling-ltd/voice-core)
+[![CI](https://github.com/marshalling-ltd/voice-core/actions/workflows/ci.yml/badge.svg)](https://github.com/marshalling-ltd/voice-core/actions/workflows/ci.yml)
+[![Docs](https://github.com/marshalling-ltd/voice-core/actions/workflows/docs.yml/badge.svg)](https://github.com/marshalling-ltd/voice-core/actions/workflows/docs.yml)
+![Rust nightly](https://img.shields.io/badge/rust-nightly-orange)
+
+</div>
+
+## 🚀 Quick start
 
 ```toml
 [dependencies]
@@ -28,21 +40,18 @@ voice_core::app::set(voice_core::app::App {
 .expect("the app is named once");
 ```
 
-The library then
+The library then saves its config and the admin lock's enrolment under `~/.config/my-app` (on macOS, `~/Library/Application Support/my-app`), reads the API key from `MY_APP_API_KEY`, and points people to `my-app setup --enrol` when nobody is enrolled. An app that never says so is `voice-core` in all three, so it cannot touch another app's files.
 
-- saves the config file and the admin lock's enrolment under `~/.config/my-app` (on macOS,
-  `~/Library/Application Support/my-app`),
-- reads the API key from `MY_APP_API_KEY`,
-- points people to `my-app setup --enrol` when the admin lock has nobody enrolled.
+## 📚 Documentation
 
-An app that never says so is `voice-core` in all three, so it cannot touch another app's files.
+- [Using it](https://marshalling-ltd.github.io/voice-core/): adding the library and naming the app
+- [Architecture](https://marshalling-ltd.github.io/voice-core/architecture/): the modules, microphone to text, the admin lock, the model catalogue and downloads, speaking
 
-## Check it
+## 🤝 Contributing
+
+Branch off `master` and make sure `make check` passes before you push.
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+make requirements   # one-time tool setup (on Linux also: sudo apt-get install -y libasound2-dev pkg-config build-essential)
+make check          # run before every commit and PR
 ```
-
-Linux needs the ALSA headers to build (`libasound2-dev` on Debian and Ubuntu).
