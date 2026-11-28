@@ -1,4 +1,4 @@
-# The models voice-notes knows about, and which ones each size class starts with.
+# The models the apps built on voice-core know about, and which ones each size class starts with.
 #
 # Embedded in the program (voice-core/src/catalogue.rs parses it), and checked by `cargo test`: every entry
 # must be complete, every set must name existing models, and no set may contain a model that is
@@ -127,8 +127,8 @@ licence_url = "https://huggingface.co/hexgrad/Kokoro-82M"
 served_as = "kokoro"
 
 # ---- The admin lock (profiles with `require_admin = true`). These run inside the program, not on
-# the server, so they are in no size class: they are downloaded when you enrol (`voice-notes
-# setup --enrol`). `served_as` is only a name here; nothing serves them.
+# the server, so they are in no size class: they are downloaded when you enrol (the app's
+# enrol command, see `voice_core::app`). `served_as` is only a name here; nothing serves them.
 
 [[model]]
 id = "yunet-2023mar"

@@ -10,9 +10,14 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The one check a change has to pass: formatting, clippy with warnings as errors, and the tests.
-  check:
-    runs-on: ubuntu-latest
+  # Lint: format check + clippy pedantic + doc tests (Linux and macOS)
+  lint:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    name: lint (${{ matrix.os }})
     steps:
       - uses: actions/checkout@v6
 
@@ -23,17 +28,66 @@ jobs:
           rustup component add rustfmt clippy
 
       - name: Install system dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y libasound2-dev pkg-config build-essential
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Format
-        run: cargo fmt --all --check
+      # Same checks as `make lint` locally: fmt --check, clippy pedantic, doc tests.
+      - name: make lint
+        run: make lint
 
-      - name: Clippy
-        run: cargo clippy --all-targets --all-features -- --deny warnings
+  # Supply chain: advisories, licenses, unused dependencies, typos
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
 
-      - name: Tests
-        run: cargo test --all-features
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install nightly --profile minimal
+          rustup default nightly
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install tools
+        run: cargo install cargo-audit cargo-deny cargo-machete typos-cli --locked
+
+      # Same checks as `make audit` locally.
+      - name: make audit
+        run: make audit
+
+  # Test: cargo nextest on Linux, macOS on Apple Silicon and macOS on Intel. The hardware
+  # detection reads real sysctl and system_profiler output, so it runs on both kinds of Mac.
+  # macos-15-intel is the last Intel runner GitHub offers; it goes away in 2027.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    name: test (${{ matrix.os }})
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install nightly --profile minimal
+          rustup default nightly
+
+      - name: Install system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev pkg-config build-essential
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-nextest
+        run: cargo install cargo-nextest --locked
+
+      # Same as `make nextest` locally.
+      - name: make nextest
+        run: make nextest

@@ -103,9 +103,18 @@ fn model_file(models_dir: &Path, role: Role) -> Result<PathBuf, String> {
     }
 }
 
+/// `threshold` if it is a usable cosine similarity (above zero, at most one), else `default`.
+/// A threshold at or below zero would let any face or voice in, so a bad config value must not
+/// weaken the lock; one above one would lock everyone out.
+fn valid_threshold(threshold: Option<f32>, default: f32) -> f32 {
+    threshold
+        .filter(|t| t.is_finite() && *t > 0.0 && *t <= 1.0)
+        .unwrap_or(default)
+}
+
 impl Lock {
     /// A lock for `enrolment`, with the models in `models_dir` and the camera `camera`.
-    /// `None` thresholds use the defaults.
+    /// `None` thresholds, and any outside (0, 1], use the defaults.
     #[must_use]
     pub fn new(
         enrolment: Enrolment,
@@ -119,8 +128,8 @@ impl Lock {
             missed: Mutex::new(Missed::default()),
             models_dir,
             camera: Source::Camera(camera),
-            face_threshold: face_threshold.unwrap_or(FACE_THRESHOLD),
-            voice_threshold: voice_threshold.unwrap_or(VOICE_THRESHOLD),
+            face_threshold: valid_threshold(face_threshold, FACE_THRESHOLD),
+            voice_threshold: valid_threshold(voice_threshold, VOICE_THRESHOLD),
             faces: OnceLock::new(),
             voices: OnceLock::new(),
         }
@@ -483,6 +492,31 @@ mod tests {
             )
             .allowed()
         );
+    }
+
+    /// A config cannot switch the lock off: thresholds at or below zero, above one, or not finite
+    /// fall back to the defaults, while ones in range are kept.
+    #[test]
+    fn a_threshold_outside_zero_to_one_uses_the_default() {
+        for bad in [0.0, -0.5, 1.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let l = Lock::new(
+                Enrolment::default(),
+                PathBuf::from("/nonexistent"),
+                None,
+                Some(bad),
+                Some(bad),
+            );
+            assert!(
+                (l.face_threshold - FACE_THRESHOLD).abs() < f32::EPSILON,
+                "{bad}"
+            );
+            assert!(
+                (l.voice_threshold - VOICE_THRESHOLD).abs() < f32::EPSILON,
+                "{bad}"
+            );
+        }
+        assert!((valid_threshold(Some(1.0), 0.5) - 1.0).abs() < f32::EPSILON);
+        assert!((valid_threshold(Some(0.01), 0.5) - 0.01).abs() < f32::EPSILON);
     }
 
     use crate::biometrics::face::{Face, FaceError};
