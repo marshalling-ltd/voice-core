@@ -1,0 +1,5 @@
+# Dependencies are optimised even in debug builds: the admin lock's face and voice models (tract)
+# run about 12 times slower unoptimised. Only this crate stays a debug build. It is set here and
+# not in Cargo.toml, so an app that has this crate in its workspace keeps its own profile.
+[profile.dev.package."*"]
+opt-level = 3

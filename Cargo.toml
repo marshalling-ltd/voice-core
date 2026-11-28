@@ -1,0 +1,36 @@
+[package]
+name = "voice-core"
+version = "0.1.0"
+edition = "2024"
+authors = ["marshalling"]
+publish = false
+description = "The shared voice parts: microphone, playback, speech, transcription, model downloads, hardware and the admin lock."
+
+[features]
+# For an app's own tests: the fake HTTP servers in `test_support`, and the same promises this
+# library keeps in its own tests (never sound through the real speaker, one theme per thread).
+test-support = []
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.6"
+cpal = "0.18.2"
+crossterm = "0.29"
+hound = "3.5"
+ratatui = "0.30.2"
+reqwest = { version = "0.13", features = ["multipart", "json"] }
+rustfft = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+toml = "1.2.3"
+tract-onnx = "0.23"
+
+# PipeWire/PulseAudio microphone access is Linux-only; macOS uses CoreAudio.
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "0.18.2", features = ["pulseaudio"] }
+
+# Clippy is configured here, not on the command line, so every app that builds this agrees.
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
