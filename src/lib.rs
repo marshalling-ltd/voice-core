@@ -12,6 +12,7 @@ pub mod catalogue;
 pub mod devices;
 pub mod download;
 pub mod endpoints;
+pub mod eval;
 pub mod hardware;
 pub mod http;
 pub mod message;

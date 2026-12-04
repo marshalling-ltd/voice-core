@@ -32,6 +32,7 @@ How voice-core is put together, for people changing it. How to use it from an ap
 | `src/pipeline.rs` | The ordered transcription worker every interface shares |
 | `src/message.rs` | The chat message every OpenAI-compatible call carries |
 | `src/endpoints.rs` | Where the services live, and the default models |
+| `src/eval.rs` | Judging a spoken answer as right, close or wrong, with a time limit and an exact-match fallback |
 | `src/http.rs` | The API key and where it may be sent |
 | `src/catalogue.rs` | Parses and checks `models.toml` (see below) |
 | `src/download.rs` | Resumable, checksum-verified model downloads, safe to interrupt |
