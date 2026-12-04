@@ -1,10 +1,19 @@
 # Voice Core
 
-The parts any voice app needs: microphone capture, playback, speech and transcription, model
-downloads, the model catalogue, hardware detection and the admin lock (face, voice and PIN).
+A Rust library with the parts any voice app needs, so each app only writes what it is for.
 
-Nothing here knows what the app is for. Apps build their screens and conversations on top.
-[Voice Notes](https://marshalling-ltd.github.io/voice-notes/) is the first app built on it.
+| Area | What you get |
+| --- | --- |
+| Listening | Microphone capture that calibrates to the room and cuts speech into utterances; transcription against any OpenAI-compatible speech-to-text server, with Whisper's made-up phrases dropped |
+| Talking | A sentence queue that speaks through a Kokoro server, or the system voice when there is none |
+| Devices | Listing microphones and speakers, and finding the one a person chose by id or name |
+| Models | Hardware detection, a size class for the machine, a checked model catalogue and resumable, checksum-verified downloads |
+| Admin lock | Face, voice and PIN checks that run entirely on the machine |
+| Extras | Judging a spoken answer, colour themes, the API key and where it may go |
+
+The library draws nothing and asks nothing: it returns values, progress and short messages, and
+the app decides how to show them. It depends on no app.
+[Voice Notes](https://marshalling-ltd.github.io/voice-notes/) is one app built on it.
 
 ## Use it
 
@@ -40,5 +49,6 @@ An app that never says so is `voice-core` in all three, so it cannot touch anoth
 
 ## Next
 
-- [Architecture](architecture.md): the modules, how the admin lock decides, the speech gate and
-  the model catalogue checks.
+- [Using it](guide.md): each part, with the calls an app makes.
+- [Architecture](architecture.md): for people changing the library: the modules, how the admin
+  lock decides, the speech gate, downloads and the catalogue checks.

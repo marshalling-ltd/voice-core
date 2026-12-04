@@ -1,4 +1,5 @@
-//! The ordered transcription worker every interface shares.
+//! The transcription worker: send it utterances, and read back each one's text, or why it was
+//! dropped or failed, in the order they were sent.
 
 use crate::transcribe::{TranscribeOptions, is_hallucination, strip_sounds, transcribe_audio};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};

@@ -1,4 +1,5 @@
-//! The colour themes: one palette that every pane and the line below them draw from.
+//! The colour themes: one palette of named colours that everything an app draws takes its
+//! colours from, so switching the theme switches all of them.
 //!
 //! All themes are dark. Their colours are taken from open-source editor colour schemes, each
 //! under the MIT licence:
@@ -10,7 +11,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use ratatui::style::Color;
 
-/// What each colour means; the panes never pick a colour of their own.
+/// What each colour means, so nothing drawn picks a colour of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Palette {
     /// Ordinary text.

@@ -1,12 +1,12 @@
 //! The API key: the one secret this program handles, and every place it may travel.
 //!
-//! A server that is reachable beyond this machine should require a key (see `stack/` for how the
-//! service stack does). The program sends it as `Authorization: Bearer <key>` to the endpoints
+//! A server that is reachable beyond this machine should require a key (how is up to the server
+//! and the app that sets it up). The program sends it as `Authorization: Bearer <key>` to the endpoints
 //! you configured (speech to text, chat, the model list and speech), and to nobody else: model
 //! downloads go to a host of the catalogue and use [`plain_client`], which has no key.
 //!
-//! The key is read from the app's `…_API_KEY` environment variable (see [`key_variable`]), else from `api_key` in
-//! the config file. There is deliberately no command-line flag, because arguments are visible to
+//! The key is read from the app's `…_API_KEY` environment variable (see [`key_variable`]); an app may also read
+//! `api_key` from its config file. There is deliberately no command-line flag, because arguments are visible to
 //! every user of the machine (`ps`) and end up in shell history.
 
 use anyhow::{Result, bail};

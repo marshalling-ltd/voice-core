@@ -1,5 +1,6 @@
-//! The admin lock: a face check when a protected profile is opened, and a voice check on every
-//! turn while it is open, with a PIN for when neither works (low light, no camera, a cold).
+//! The admin lock: is this the enrolled admin? Checked by face, by voice, or by PIN when neither
+//! works (low light, no camera, a cold). The app decides when to ask, for example a face when
+//! something guarded is opened and the voice on every spoken request while it stays open.
 //!
 //! Everything runs inside this program, on this machine: the camera frame, the recording and the
 //! enrolled face and voice never leave it, and are not kept beyond the check that uses them.
@@ -7,8 +8,8 @@
 //! file only you can read.
 //!
 //! What it does not do: it is not proof against a printed photo, a video of you, or a recording
-//! of your voice. It keeps a child or a colleague out of a profile that can run commands; it does
-//! not stop a determined attacker. See `docs/guide/admin-lock.md`.
+//! of your voice. It keeps a child or a colleague out of what the app guards; it does not stop a
+//! determined attacker. How it decides is in `docs/architecture.md`.
 //!
 //! The models (see `models.toml`, role `face-detection`, `face-recognition`,
 //! `speaker-recognition`) are ONNX files run with `tract`, which is pure Rust, so the lock works

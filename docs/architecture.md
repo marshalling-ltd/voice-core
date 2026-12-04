@@ -1,7 +1,8 @@
 # Architecture
 
-How voice-core is put together, for people changing it. How to use it from an app is in the
-`README.md`; what people see in an app (screens, guides, server setup) is in that app's own docs.
+How voice-core is put together, for people changing it. How to use it from an app is in
+[Using it](guide.md); what people see in an app (screens, guides, server setup) is in that app's
+own docs.
 
 ## Rules
 
@@ -29,7 +30,7 @@ How voice-core is put together, for people changing it. How to use it from an ap
 | `src/playback.rs` | Plays a WAV through the chosen output device, one thread per playback |
 | `src/speech.rs` | Text-to-speech: a Kokoro server, or `say` / `espeak-ng` as a fallback |
 | `src/transcribe.rs` | Sends audio to speech-to-text, drops hallucinations and sound tags, cleans transcripts |
-| `src/pipeline.rs` | The ordered transcription worker every interface shares |
+| `src/pipeline.rs` | The transcription worker: utterances in, outcomes out in the same order |
 | `src/message.rs` | The chat message every OpenAI-compatible call carries |
 | `src/endpoints.rs` | Where the services live, and the default models |
 | `src/eval.rs` | Judging a spoken answer as right, close or wrong, with a time limit and an exact-match fallback |
@@ -37,10 +38,10 @@ How voice-core is put together, for people changing it. How to use it from an ap
 | `src/catalogue.rs` | Parses and checks `models.toml` (see below) |
 | `src/download.rs` | Resumable, checksum-verified model downloads, safe to interrupt |
 | `src/hardware.rs` | Memory, GPU and disk, and the size class (`Tier`) that suits the machine |
-| `src/warmup.rs` | Best-effort model loading; never evicts models that are already loaded |
+| `src/warmup.rs` | Loads the chosen chat model on a local server in the background, only if it is not loaded yet |
 | `src/storage.rs` | Where saved files live, and how private ones are written |
 | `src/numeric.rs` | Integer-to-float conversions, kept in one place for the precision lint |
-| `src/theme.rs` | The colour themes every pane draws from |
+| `src/theme.rs` | Three dark colour themes, one shared choice of them, and a palette of named colours |
 | `src/biometrics/` | The admin lock (see below) |
 | `src/test_support.rs` | Fake HTTP servers and test guards, behind the `test-support` feature |
 
@@ -103,8 +104,9 @@ sequenceDiagram
 
 ## Admin lock
 
-`src/biometrics/` checks that the person is the enrolled admin: a face when a protected profile
-is opened, the voice on every turn while it is open, and a PIN when neither works. Everything
+`src/biometrics/` checks that the person is the enrolled admin, by face, by voice, or by PIN when
+neither works (low light, no camera, a cold). When to ask is the app's choice: for example a face
+when something guarded is opened and the voice on every spoken request while it stays open. Everything
 runs on the machine; the models (YuNet and SFace for faces, CAM++ for voices) are ONNX files run
 with `tract`, so nothing needs installing.
 
@@ -126,7 +128,7 @@ How `lock.rs` decides:
   stays closed and says why.
 - Faces and voices are unit vectors compared by cosine similarity. The defaults are
   `FACE_THRESHOLD` 0.363 (OpenCV's recommendation for SFace) and `VOICE_THRESHOLD` 0.50
-  (measured on the app's own audio path). The app's config can override them; a value outside
+  (measured on this library's capture path). The app's config can override them; a value outside
   (0, 1] is ignored and the default used, because a threshold at or below zero would let anyone in.
 - Near misses are remembered during an unlock. If another factor then confirms the admin, a miss
   within `LEARN_MARGIN` (0.15) below its threshold is learned into the enrolment; further off is
@@ -208,8 +210,19 @@ problem together, naming the model and the field. `cargo test` checks that:
 - urls are https and fixed to a commit, not a branch;
 - every size class's set names models that exist and none too big for that class.
 
-`served_as` is the name the server stack serves a model under, so it must match the app's stack
-profiles. When a model is added or changed, update the app's licence list too.
+Models have a `role`. Speech to text, chat and text to speech run on a server and belong to a
+size class (`Tier`); the admin lock's three models run inside the program and belong to none.
+Each class has a starting set of jobs: speech to text, chat and text to speech are required, and
+a reasoning model (also a chat model) is optional, so only `power` has one.
+
+`hardware::Tier::for_memory` picks the class from the memory models can use: a card's VRAM, the
+shared pool on Apple Silicon and AMD APUs, or half the RAM on CPU only, counted 2% generously so
+a "24 GB" card is not put a class below. `Catalogue::step_down` suggests the next smaller class's
+chat model when one is too slow, capped at what the machine fits.
+
+`served_as` is the name the server serves a model under; the client saves it as its model once
+the server serves the file. It must match the server configuration of the apps that use this
+catalogue, and their licence lists must follow any added or changed model.
 
 ## Model download
 

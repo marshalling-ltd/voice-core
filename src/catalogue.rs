@@ -76,7 +76,7 @@ impl Role {
 }
 
 /// A job in a size class's starting set. Several jobs can use the same kind of model: the
-/// reasoning model, which the `smart` and `think` profiles use, is a chat model.
+/// reasoning model is a chat model too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Job {
     SpeechToText,
@@ -145,8 +145,8 @@ pub struct Model {
     pub licence: String,
     /// Where to read the licence.
     pub licence_url: Option<String>,
-    /// The model name the stack's server configurations (`stack/profiles`) serve this file
-    /// under. The client saves this name as its model once the server serves the file.
+    /// The model name the server serves this file under (the apps' server configurations
+    /// must use the same name). The client saves this name as its model once the server serves the file.
     pub served_as: String,
 }
 

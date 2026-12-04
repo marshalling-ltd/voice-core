@@ -1,5 +1,5 @@
 site_name: Voice Core
-site_description: The shared voice library behind Voice Notes - capture, playback, speech, models and the admin lock
+site_description: The parts any voice app needs - capture, transcription, speech, devices, models and the admin lock
 site_url: https://marshalling-ltd.github.io/voice-core/
 repo_url: https://github.com/marshalling-ltd/voice-core
 repo_name: marshalling-ltd/voice-core
@@ -55,5 +55,6 @@ markdown_extensions:
 
 nav:
   - Home: index.md
+  - Using it: guide.md
   - Development:
       - Architecture: architecture.md

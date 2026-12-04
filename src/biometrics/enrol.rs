@@ -1,8 +1,7 @@
 //! Enrolment: takes the admin's face and voice and a PIN, and saves them (see [`super::store`]).
 //! The app offers it as a command and names that command in [`crate::app`].
 //!
-//! It downloads the lock's models first, showing each licence and waiting for a yes, like the
-//! models screen. Then three pictures, three spoken samples and the PIN. The samples of each kind
+//! It downloads the lock's models first, showing each licence and waiting for a yes. Then three pictures, three spoken samples and the PIN. The samples of each kind
 //! must agree with each other, so a blurred picture or someone else talking is caught now rather
 //! than leaving a lock that nobody can open.
 

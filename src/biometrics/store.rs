@@ -6,8 +6,8 @@
 //! - the PIN as an Argon2 hash;
 //! - which models made the lists, because lists from another model cannot be compared.
 //!
-//! Delete the file (the app does it for you, or do it by hand) and the lock forgets you;
-//! locked profiles then ask for nothing they cannot check, and stay closed until you enrol again.
+//! Delete the file ([`super::enrol::forget`], or by hand) and the lock forgets you; every check
+//! then answers `Unavailable`, so whatever the app guards stays closed until you enrol again.
 
 use super::Embedding;
 use anyhow::{Context, Result};

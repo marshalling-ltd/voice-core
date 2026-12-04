@@ -6,7 +6,7 @@
 
 **The parts any voice app needs, in one Rust library.**
 
-Microphone capture, playback, speech and transcription, model downloads, the model catalogue, hardware detection and the admin lock (face, voice and PIN). Nothing here knows what the app is for; apps build their screens and conversations on top.
+Microphone capture, transcription, speech, audio devices, model downloads, the model catalogue, hardware detection and the admin lock (face, voice and PIN). Nothing here knows what the app is for; apps build their screens and conversations on top.
 
 [**📖 Documentation**](https://marshalling-ltd.github.io/voice-core/)
 
@@ -44,7 +44,8 @@ The library then saves its config and the admin lock's enrolment under `~/.confi
 
 ## 📚 Documentation
 
-- [Using it](https://marshalling-ltd.github.io/voice-core/): adding the library and naming the app
+- [Overview](https://marshalling-ltd.github.io/voice-core/): adding the library and naming the app
+- [Using it](https://marshalling-ltd.github.io/voice-core/guide/): each part, with the calls an app makes
 - [Architecture](https://marshalling-ltd.github.io/voice-core/architecture/): the modules, microphone to text, the admin lock, the model catalogue and downloads, speaking
 
 ## 🤝 Contributing
