@@ -1,17 +1,21 @@
 //! Downloading a model: resumable, checked, and safe to interrupt.
 //!
-//! [`fetch`] saves one [`Model`] from the catalogue into a folder:
+//! [`fetch`] saves one [`Model`] from the catalogue into a folder. A model split into parts is
+//! fetched one file after another, each the same way:
 //!
-//! - It first checks that the disk has room for what is still missing.
+//! - It first checks that the disk has room for what is still missing of the whole model.
 //! - The data goes into `NAME.part`, and the file only gets its real name once its size and
 //!   sha256 are right, so a half-finished or corrupt file is never where something would load it.
 //! - If `NAME.part` is already there (an earlier attempt was interrupted or cancelled), the
 //!   download continues from where it stopped, using an HTTP `Range` request. A server that
 //!   ignores the request just sends the whole file again, which also works.
 //! - A file that does not match its sha256 is deleted, so the next attempt starts clean.
-//! - Progress is reported through a callback. Nothing here draws anything.
+//! - Progress is reported through a callback, for the model as a whole. Nothing here draws
+//!   anything.
+//!
+//! [`on_disk`] tells, from file sizes alone, how much of a model a folder already holds.
 
-use crate::catalogue::Model;
+use crate::catalogue::{Model, ModelFile};
 use crate::hardware::{self, gib};
 use reqwest::header::{CONTENT_RANGE, RANGE};
 use sha2::{Digest, Sha256};
@@ -35,9 +39,9 @@ pub enum Phase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
     pub phase: Phase,
-    /// Bytes done in this phase.
+    /// Bytes done in this phase, counting the model's earlier files as done.
     pub done: u64,
-    /// Bytes in the whole file.
+    /// Bytes in the whole model: all its files.
     pub total: u64,
 }
 
@@ -55,6 +59,7 @@ pub enum FetchKind {
 /// A model that is now on disk, complete and checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fetched {
+    /// The model's first file, the one a server is given (see [`Model::files`]).
     pub path: PathBuf,
     pub kind: FetchKind,
 }
@@ -160,21 +165,64 @@ struct Reporter<'a> {
     callback: OnProgress<'a>,
     every: Duration,
     last: Option<Instant>,
+    /// The bytes of the model's files before the current one.
+    offset: u64,
+    /// The bytes of the whole model.
+    total: u64,
 }
 
 impl Reporter<'_> {
-    fn report(&mut self, phase: Phase, done: u64, total: u64, always: bool) {
+    /// Report `done` bytes of the current file.
+    fn report(&mut self, phase: Phase, done: u64, always: bool) {
         let due = self.last.is_none_or(|t| t.elapsed() >= self.every);
         if always || due {
             self.last = Some(Instant::now());
-            (self.callback)(Progress { phase, done, total });
+            (self.callback)(Progress {
+                phase,
+                done: self.offset + done,
+                total: self.total,
+            });
         }
     }
 }
 
+/// How much of a model a folder holds, judged by file sizes alone: nothing is read, so it is quick
+/// even for a large model. [`fetch`] is what checks the checksums.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OnDisk {
+    /// Bytes there: files with their right size, and what interrupted downloads kept.
+    pub have: u64,
+    /// Every file of the model is there under its own name with its right size.
+    pub complete: bool,
+}
+
+/// How much of `model` is in `dir`. See [`OnDisk`].
+#[must_use]
+pub fn on_disk(model: &Model, dir: &Path) -> OnDisk {
+    let size_of = |path: PathBuf| std::fs::metadata(path).ok().map(|m| m.len());
+    let mut found = OnDisk {
+        have: 0,
+        complete: true,
+    };
+    for file in &model.files {
+        let name = file.file_name();
+        if size_of(dir.join(name)) == Some(file.size_bytes) {
+            found.have += file.size_bytes;
+            continue;
+        }
+        found.complete = false;
+        if let Some(kept) = size_of(dir.join(format!("{name}.part")))
+            && kept <= file.size_bytes
+        {
+            found.have += kept;
+        }
+    }
+    found
+}
+
 /// A file name that is safe to create inside the models folder.
-fn safe_file_name(model: &Model) -> Result<&str, DownloadError> {
-    let name = model.file_name();
+fn safe_file_name(file: &ModelFile) -> Result<&str, DownloadError> {
+    let name = file.file_name();
     let unsafe_name = name.is_empty()
         || name == "."
         || name == ".."
@@ -201,7 +249,6 @@ fn content_range_start(response: &reqwest::Response) -> Option<u64> {
 /// The sha256 of a file, read in pieces so a large model does not fill the memory.
 async fn checksum_of(
     path: &Path,
-    total: u64,
     reporter: &mut Reporter<'_>,
     cancel: &AtomicBool,
 ) -> Result<String, DownloadError> {
@@ -219,15 +266,17 @@ async fn checksum_of(
         }
         hasher.update(&buffer[..n]);
         done += n as u64;
-        reporter.report(Phase::Verifying, done, total, false);
+        reporter.report(Phase::Verifying, done, false);
     }
-    reporter.report(Phase::Verifying, done, total, true);
+    reporter.report(Phase::Verifying, done, true);
     Ok(hex(&hasher.finalize()))
 }
 
-/// Save `model` into `dir` as its file name, and return where it is.
+/// Save `model` into `dir`, each file under its own name, and return where its first file is.
 ///
 /// See the module documentation for what is kept and what is deleted when something goes wrong.
+/// The files of a split model are fetched in order; one that fails stops the rest, and the files
+/// already finished stay.
 ///
 /// # Errors
 ///
@@ -241,26 +290,73 @@ pub async fn fetch(
     options: &Options,
     on_progress: OnProgress<'_>,
 ) -> Result<Fetched, DownloadError> {
-    let name = safe_file_name(model)?;
-    let total = model.size_bytes;
+    let names = model
+        .files
+        .iter()
+        .map(safe_file_name)
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(first) = names.first() else {
+        return Err(DownloadError::BadFileName(String::new()));
+    };
+    let total = model.size_bytes();
     let mut reporter = Reporter {
         callback: on_progress,
         every: options.progress_every,
         last: None,
+        offset: 0,
+        total,
     };
     tokio::fs::create_dir_all(dir).await.map_err(|e| io(&e))?;
+    let needed = total.saturating_sub(on_disk(model, dir).have);
+    if let Some(free) = (options.free_space)(dir)
+        && free < needed
+    {
+        return Err(DownloadError::NotEnoughSpace { needed, free });
+    }
+
+    let mut kept = 0;
+    let mut all_present = true;
+    for (file, name) in model.files.iter().zip(&names) {
+        match fetch_file(client, file, name, dir, &mut reporter, options).await? {
+            None => kept += file.size_bytes,
+            Some(from) => {
+                all_present = false;
+                kept += from;
+            }
+        }
+        reporter.offset += file.size_bytes;
+    }
+    Ok(Fetched {
+        path: dir.join(first),
+        kind: if all_present {
+            FetchKind::AlreadyPresent
+        } else if kept > 0 {
+            FetchKind::Resumed { from: kept }
+        } else {
+            FetchKind::Fresh
+        },
+    })
+}
+
+/// Save one file of a model into `dir` as `name`. Returns `None` if it was already there and
+/// right, or else how many of its bytes an earlier attempt had kept.
+async fn fetch_file(
+    client: &reqwest::Client,
+    file: &ModelFile,
+    name: &str,
+    dir: &Path,
+    reporter: &mut Reporter<'_>,
+    options: &Options,
+) -> Result<Option<u64>, DownloadError> {
+    let total = file.size_bytes;
     let final_path = dir.join(name);
     let part_path = dir.join(format!("{name}.part"));
 
     if let Ok(meta) = tokio::fs::metadata(&final_path).await {
         if meta.len() == total
-            && checksum_of(&final_path, total, &mut reporter, &options.cancel).await?
-                == model.sha256
+            && checksum_of(&final_path, reporter, &options.cancel).await? == file.sha256
         {
-            return Ok(Fetched {
-                path: final_path,
-                kind: FetchKind::AlreadyPresent,
-            });
+            return Ok(None);
         }
         // Not the file the catalogue describes (an older version, or damaged): replace it.
         tokio::fs::remove_file(&final_path)
@@ -268,64 +364,54 @@ pub async fn fetch(
             .map_err(|e| io(&e))?;
     }
 
-    let mut have = tokio::fs::metadata(&part_path).await.map_or(0, |m| m.len());
-    if have > total {
-        tokio::fs::remove_file(&part_path)
-            .await
-            .map_err(|e| io(&e))?;
-        have = 0;
-    }
-    let needed = total - have;
-    if let Some(free) = (options.free_space)(dir)
-        && free < needed
-    {
-        return Err(DownloadError::NotEnoughSpace { needed, free });
-    }
+    let have = match tokio::fs::metadata(&part_path).await.map(|m| m.len()) {
+        Ok(have) if have > total => {
+            tokio::fs::remove_file(&part_path)
+                .await
+                .map_err(|e| io(&e))?;
+            0
+        }
+        Ok(have) => have,
+        Err(_) => 0,
+    };
 
     let resumed_from = if have < total {
-        stream_into(client, model, &part_path, have, &mut reporter, options).await?
+        stream_into(client, file, &part_path, have, reporter, options).await?
     } else {
         have // an earlier attempt got everything but was never checked
     };
 
-    let actual = checksum_of(&part_path, total, &mut reporter, &options.cancel).await?;
-    if actual != model.sha256 {
+    let actual = checksum_of(&part_path, reporter, &options.cancel).await?;
+    if actual != file.sha256 {
         let _ = tokio::fs::remove_file(&part_path).await;
         return Err(DownloadError::WrongChecksum {
-            expected: model.sha256.clone(),
+            expected: file.sha256.clone(),
             actual,
         });
     }
     tokio::fs::rename(&part_path, &final_path)
         .await
         .map_err(|e| io(&e))?;
-    Ok(Fetched {
-        path: final_path,
-        kind: if resumed_from > 0 {
-            FetchKind::Resumed { from: resumed_from }
-        } else {
-            FetchKind::Fresh
-        },
-    })
+    Ok(Some(resumed_from))
 }
 
 /// Download what `part_path` is missing, continuing from `have` bytes if the server allows it.
 /// Returns how many bytes of the file were already there and were kept.
 async fn stream_into(
     client: &reqwest::Client,
-    model: &Model,
+    file: &ModelFile,
     part_path: &Path,
     have: u64,
     reporter: &mut Reporter<'_>,
     options: &Options,
 ) -> Result<u64, DownloadError> {
-    let total = model.size_bytes;
+    let total = file.size_bytes;
     let mut from = have;
     for _ in 0..2 {
         if options.cancel.load(Ordering::Relaxed) {
             return Err(DownloadError::Cancelled);
         }
-        let mut request = client.get(&model.url);
+        let mut request = client.get(&file.url);
         if from > 0 {
             request = request.header(RANGE, format!("bytes={from}-"));
         }
@@ -350,7 +436,7 @@ async fn stream_into(
             });
         }
         // `continuing` appends; otherwise the server is sending the whole file.
-        let mut file = if continuing {
+        let mut out = if continuing {
             tokio::fs::OpenOptions::new()
                 .append(true)
                 .open(part_path)
@@ -361,7 +447,7 @@ async fn stream_into(
         .map_err(|e| io(&e))?;
         let kept = if continuing { from } else { 0 };
         receive(
-            response, &mut file, part_path, kept, total, reporter, options,
+            response, &mut out, part_path, kept, total, reporter, options,
         )
         .await?;
         return Ok(kept);
@@ -381,7 +467,7 @@ async fn receive(
     reporter: &mut Reporter<'_>,
     options: &Options,
 ) -> Result<(), DownloadError> {
-    reporter.report(Phase::Downloading, done, total, true);
+    reporter.report(Phase::Downloading, done, true);
     loop {
         if options.cancel.load(Ordering::Relaxed) {
             file.flush().await.map_err(|e| io(&e))?;
@@ -399,7 +485,7 @@ async fn receive(
                 }
                 file.write_all(&chunk).await.map_err(|e| io(&e))?;
                 done = actual;
-                reporter.report(Phase::Downloading, done, total, false);
+                reporter.report(Phase::Downloading, done, false);
             }
             Ok(None) => break,
             Err(e) => {
@@ -414,7 +500,7 @@ async fn receive(
             "the connection closed after {done} of {total} bytes"
         )));
     }
-    reporter.report(Phase::Downloading, done, total, true);
+    reporter.report(Phase::Downloading, done, true);
     Ok(())
 }
 
@@ -462,9 +548,11 @@ mod tests {
             name: "Test model".into(),
             role: Role::Chat,
             class: Tier::Minimal,
-            url: url.into(),
-            sha256: sha(data),
-            size_bytes: data.len() as u64,
+            files: vec![ModelFile {
+                url: url.into(),
+                sha256: sha(data),
+                size_bytes: data.len() as u64,
+            }],
             licence: "MIT".into(),
             licence_url: None,
             served_as: "test-model".into(),
@@ -516,6 +604,13 @@ mod tests {
     #[allow(clippy::unnecessary_wraps)]
     fn plenty(_: &Path) -> Option<u64> {
         Some(u64::MAX)
+    }
+
+    /// Room for one test file of `LEN` bytes, and no more.
+    // The signature is fixed by `Options::free_space`.
+    #[allow(clippy::unnecessary_wraps)]
+    fn only_the_first(_: &Path) -> Option<u64> {
+        Some(LEN as u64)
     }
 
     fn every_report() -> Options {
@@ -786,7 +881,7 @@ mod tests {
         // The catalogue says the file is bigger than what the server has, so the partial file
         // (all the server has) looks incomplete, and the range starts past the end.
         let mut bigger = model(&server.url, &data);
-        bigger.size_bytes += 100_000;
+        bigger.files[0].size_bytes += 100_000;
         let mut on_progress = |_: Progress| {};
         let result = fetch(
             &reqwest::Client::new(),
@@ -853,7 +948,7 @@ mod tests {
         let data = body(LEN);
         let server = serve_file(data.clone(), Behaviour::default()).await;
         let mut smaller = model(&server.url, &data);
-        smaller.size_bytes = 100_000;
+        smaller.files[0].size_bytes = 100_000;
         let dir = Scratch::new();
         let mut on_progress = |_: Progress| {};
         let result = fetch(
@@ -1089,7 +1184,7 @@ mod tests {
     async fn an_unreachable_server_is_a_network_error_and_never_a_hang() {
         let data = body(1000);
         let mut gone = model("http://127.0.0.1:1/models/file.bin", &data);
-        gone.size_bytes = 1000;
+        gone.files[0].size_bytes = 1000;
         let dir = Scratch::new();
         let mut on_progress = |_: Progress| {};
         let result = fetch(
@@ -1136,6 +1231,160 @@ mod tests {
             );
             assert!(!dir.0.exists(), "{url}: nothing is created for a bad name");
         }
+    }
+
+    // ---- models split into parts
+
+    /// A model in two parts, served by two servers, saved as `part-1.bin` and `part-2.bin`.
+    fn split(first: (&FileServer, &[u8]), second: (&FileServer, &[u8])) -> Model {
+        let file = |(server, data): (&FileServer, &[u8]), name: &str| ModelFile {
+            url: server.url.replace("file.bin", name),
+            sha256: sha(data),
+            size_bytes: data.len() as u64,
+        };
+        let mut m = model(&first.0.url, first.1);
+        m.files = vec![file(first, "part-1.bin"), file(second, "part-2.bin")];
+        m
+    }
+
+    async fn run_split(
+        m: &Model,
+        dir: &Scratch,
+        options: &Options,
+    ) -> (Result<Fetched, DownloadError>, Vec<Progress>) {
+        let mut seen = Vec::new();
+        let mut on_progress = |p: Progress| seen.push(p);
+        let result = fetch(
+            &reqwest::Client::new(),
+            m,
+            &dir.0,
+            options,
+            &mut on_progress,
+        )
+        .await;
+        (result, seen)
+    }
+
+    #[tokio::test]
+    async fn every_part_is_downloaded_and_progress_covers_the_whole_model() {
+        let (one, two) = (body(LEN), body(LEN / 3));
+        let s1 = serve_file(one.clone(), Behaviour::default()).await;
+        let s2 = serve_file(two.clone(), Behaviour::default()).await;
+        let m = split((&s1, &one), (&s2, &two));
+        let dir = Scratch::new();
+        let (result, seen) = run_split(&m, &dir, &every_report()).await;
+        let fetched = result.unwrap();
+        assert_eq!(fetched.kind, FetchKind::Fresh);
+        assert_eq!(
+            fetched.path,
+            dir.0.join("part-1.bin"),
+            "the first part is given back"
+        );
+        assert_eq!(dir.names(), ["part-1.bin", "part-2.bin"]);
+        assert_eq!(std::fs::read(dir.0.join("part-1.bin")).unwrap(), one);
+        assert_eq!(std::fs::read(dir.0.join("part-2.bin")).unwrap(), two);
+        let total = (one.len() + two.len()) as u64;
+        assert!(seen.iter().all(|p| p.total == total && p.done <= total));
+        let downloads: Vec<u64> = seen
+            .iter()
+            .filter(|p| p.phase == Phase::Downloading)
+            .map(|p| p.done)
+            .collect();
+        assert!(
+            downloads.is_sorted(),
+            "download progress never goes back: {downloads:?}"
+        );
+        assert_eq!(downloads.last(), Some(&total));
+        assert_eq!(
+            on_disk(&m, &dir.0),
+            OnDisk {
+                have: total,
+                complete: true
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_finished_part_is_kept_and_the_next_one_continues() {
+        let (one, two) = (body(LEN), body(LEN / 2));
+        let s1 = serve_file(one.clone(), Behaviour::default()).await;
+        let s2 = serve_file(two.clone(), Behaviour::default()).await;
+        let m = split((&s1, &one), (&s2, &two));
+        let dir = Scratch::new();
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.0.join("part-1.bin"), &one).unwrap();
+        std::fs::write(dir.0.join("part-2.bin.part"), &two[..1000]).unwrap();
+        assert_eq!(
+            on_disk(&m, &dir.0),
+            OnDisk {
+                have: one.len() as u64 + 1000,
+                complete: false
+            }
+        );
+        let (result, _) = run_split(&m, &dir, &every_report()).await;
+        assert_eq!(
+            result.unwrap().kind,
+            FetchKind::Resumed {
+                from: one.len() as u64 + 1000
+            }
+        );
+        assert!(
+            s1.range_starts().is_empty(),
+            "the finished part is not fetched again"
+        );
+        assert_eq!(s2.range_starts(), [Some(1000)]);
+        assert_eq!(std::fs::read(dir.0.join("part-2.bin")).unwrap(), two);
+
+        let (again, _) = run_split(&m, &dir, &every_report()).await;
+        assert_eq!(again.unwrap().kind, FetchKind::AlreadyPresent);
+    }
+
+    #[tokio::test]
+    async fn the_space_check_counts_every_part_still_missing() {
+        let (one, two) = (body(LEN), body(LEN / 2));
+        let s1 = serve_file(one.clone(), Behaviour::default()).await;
+        let s2 = serve_file(two.clone(), Behaviour::default()).await;
+        let m = split((&s1, &one), (&s2, &two));
+        let dir = Scratch::new();
+        let options = Options {
+            free_space: only_the_first,
+            ..every_report()
+        };
+        let (result, _) = run_split(&m, &dir, &options).await;
+        assert_eq!(
+            result.unwrap_err(),
+            DownloadError::NotEnoughSpace {
+                needed: (one.len() + two.len()) as u64,
+                free: LEN as u64
+            }
+        );
+        assert!(s1.range_starts().is_empty(), "nothing is downloaded");
+    }
+
+    #[test]
+    fn on_disk_ignores_files_of_the_wrong_size() {
+        let data = body(1000);
+        let m = model("https://h/models/file.bin", &data);
+        let dir = Scratch::new();
+        assert_eq!(
+            on_disk(&m, &dir.0),
+            OnDisk {
+                have: 0,
+                complete: false
+            },
+            "a missing folder holds nothing"
+        );
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(dir.file(), &data[..10]).unwrap();
+        std::fs::write(dir.part(), body(2000)).unwrap();
+        assert_eq!(
+            on_disk(&m, &dir.0),
+            OnDisk {
+                have: 0,
+                complete: false
+            },
+            "a short file and an oversized .part count for nothing"
+        );
     }
 
     // ---- messages

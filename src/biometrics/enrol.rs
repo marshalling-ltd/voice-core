@@ -200,7 +200,7 @@ fn accept_licences(missing: &[&Model], prompt: &mut impl Prompt) -> Result<()> {
         missing.len()
     );
     for m in missing {
-        println!("  {}  ({})", m.name, size(m.size_bytes));
+        println!("  {}  ({})", m.name, size(m.size_bytes()));
         println!(
             "    licence: {}{}",
             m.licence,

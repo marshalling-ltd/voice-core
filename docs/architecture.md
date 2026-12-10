@@ -208,6 +208,8 @@ problem together, naming the model and the field. `cargo test` checks that:
 
 - every entry is complete: id, name, role, class, url, sha256, size, licence and licence link;
 - urls are https and fixed to a commit, not a branch;
+- a model split into parts gives url, sha256 and size on each of two or more `[[model.part]]`
+  tables instead of on the model, and the parts' file names differ;
 - every size class's set names models that exist and none too big for that class.
 
 Models have a `role`. Speech to text, chat and text to speech run on a server and belong to a
@@ -226,8 +228,10 @@ catalogue, and their licence lists must follow any added or changed model.
 
 ## Model download
 
-`download::fetch` saves one catalogue model; a half-finished or wrong file never gets the real
-name:
+`download::fetch` saves one catalogue model, one file after another when it is split into
+parts. The free space is checked once, for everything still missing of the whole model, and
+`Progress` counts the whole model. Each file then goes the same way; a half-finished or wrong
+file never gets the real name:
 
 ```mermaid
 flowchart TD

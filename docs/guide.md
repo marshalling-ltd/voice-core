@@ -115,8 +115,11 @@ the `ExactMatch` answer, and `last_fallback` says why.
 2. `Catalogue::builtin().set(tier)` is what that class starts with: speech to text, chat, text to
    speech, and on `Power` a reasoning model.
 3. Show each model's `licence` and `licence_url`, then `download::fetch` it. Downloads resume
-   after an interruption, check size and sha256, and report `Progress` through a callback; the
-   app draws it.
+   after an interruption, check size and sha256, and report `Progress` for the whole model
+   through a callback; the app draws it. A big model can be split into several files
+   (`Model::files`); `fetch` saves them all side by side, and `Model::file_name` is the first,
+   the one to give a server. `download::on_disk` says from file sizes alone how much of a model
+   is already in a folder, for showing it as installed, partly downloaded or missing.
 
 When the chat model is too slow, `Catalogue::step_down(served_name, Some(tier))` suggests the
 chat model of the next smaller class, never above what the machine fits.

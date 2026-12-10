@@ -135,12 +135,10 @@ pub struct Model {
     pub role: Role,
     /// The smallest size class that should run it.
     pub class: Tier,
-    /// Where to download it from, at a fixed commit.
-    pub url: String,
-    /// The checksum of the file: 64 lowercase hex digits.
-    pub sha256: String,
-    /// The exact size of the file.
-    pub size_bytes: u64,
+    /// The files to download, in order; never empty. Most models are one file. A big one can be
+    /// split into parts that are saved side by side; the first part is the one a server is given,
+    /// and it finds the others next to it.
+    pub files: Vec<ModelFile>,
     /// The licence's name, shown before anything is downloaded.
     pub licence: String,
     /// Where to read the licence.
@@ -151,7 +149,32 @@ pub struct Model {
 }
 
 impl Model {
-    /// The name of the file the download is saved as: the last part of the address.
+    /// The name of the file a server is given: the first file's (see [`Model::files`]).
+    #[must_use]
+    pub fn file_name(&self) -> &str {
+        self.files.first().map_or("", ModelFile::file_name)
+    }
+
+    /// The size of all its files together.
+    #[must_use]
+    pub fn size_bytes(&self) -> u64 {
+        self.files.iter().map(|f| f.size_bytes).sum()
+    }
+}
+
+/// One file of a [`Model`]: the whole model, or one part of a split one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelFile {
+    /// Where to download it from, at a fixed commit.
+    pub url: String,
+    /// The checksum of the file: 64 lowercase hex digits.
+    pub sha256: String,
+    /// The exact size of the file.
+    pub size_bytes: u64,
+}
+
+impl ModelFile {
+    /// The name the file is saved as: the last part of the address.
     #[must_use]
     pub fn file_name(&self) -> &str {
         file_name(&self.url)
@@ -213,7 +236,7 @@ impl<'a> ChosenSet<'a> {
     /// How many bytes the set takes to download.
     #[must_use]
     pub fn size_bytes(&self) -> u64 {
-        self.models().iter().map(|m| m.size_bytes).sum()
+        self.models().iter().map(|m| m.size_bytes()).sum()
     }
 }
 
@@ -261,7 +284,7 @@ pub struct Catalogue {
 
 const TIERS: [Tier; 4] = [Tier::Minimal, Tier::Light, Tier::Standard, Tier::Power];
 
-const MODEL_FIELDS: [&str; 10] = [
+const MODEL_FIELDS: [&str; 11] = [
     "id",
     "name",
     "role",
@@ -269,10 +292,14 @@ const MODEL_FIELDS: [&str; 10] = [
     "url",
     "sha256",
     "size_bytes",
+    "part",
     "licence",
     "licence_url",
     "served_as",
 ];
+
+/// What one file needs: on the model itself, or on each `[[model.part]]` of a split model.
+const FILE_FIELDS: [&str; 3] = ["url", "sha256", "size_bytes"];
 
 impl Catalogue {
     /// The catalogue that ships with the program.
@@ -509,6 +536,91 @@ fn licence_url_field(table: &Table, who: &str, problems: &mut Vec<String>) -> Op
     }
 }
 
+/// One file's address, checksum and size, from `table`: `None` if any is wrong.
+fn file_fields(table: &Table, who: &str, problems: &mut Vec<String>) -> Option<ModelFile> {
+    let url = checked_field(
+        table,
+        "url",
+        who,
+        valid_url,
+        "an https:// address ending in a file name",
+        problems,
+    );
+    let sha256 = checked_field(
+        table,
+        "sha256",
+        who,
+        valid_sha256,
+        "64 lowercase hex digits",
+        problems,
+    );
+    let size_bytes = size_field(table, who, problems);
+    Some(ModelFile {
+        url: url?,
+        sha256: sha256?,
+        size_bytes: size_bytes?,
+    })
+}
+
+/// A model's files: its own `url`, `sha256` and `size_bytes`, or two or more `[[model.part]]`
+/// tables that each have them. `None` if anything is wrong (the problems are recorded).
+fn files_field(table: &Table, who: &str, problems: &mut Vec<String>) -> Option<Vec<ModelFile>> {
+    let parts = match table.get("part") {
+        None => return file_fields(table, who, problems).map(|f| vec![f]),
+        Some(Value::Array(parts)) => parts,
+        Some(other) => {
+            problems.push(format!(
+                "{who}: `part` must be a list of `[[model.part]]` tables, found {}",
+                other.type_str()
+            ));
+            return None;
+        }
+    };
+    let before = problems.len();
+    if FILE_FIELDS.iter().any(|key| table.contains_key(*key)) {
+        problems.push(format!(
+            "{who}: a model split into parts gives `url`, `sha256` and `size_bytes` in each \
+             `[[model.part]]`, not on the model"
+        ));
+    }
+    if parts.len() < 2 {
+        problems.push(format!(
+            "{who}: a model in one file gives its `url`, `sha256` and `size_bytes` on the model; \
+             `[[model.part]]` is for two parts or more"
+        ));
+    }
+    let mut files = Vec::new();
+    for (index, part) in parts.iter().enumerate() {
+        let part_who = format!("{who} part {}", index + 1);
+        let Value::Table(part) = part else {
+            problems.push(format!("{part_who}: not a table"));
+            continue;
+        };
+        for key in part.keys() {
+            if !FILE_FIELDS.contains(&key.as_str()) {
+                problems.push(format!(
+                    "{part_who}: unknown field `{key}` (known: {})",
+                    FILE_FIELDS.join(", ")
+                ));
+            }
+        }
+        if let Some(file) = file_fields(part, &part_who, problems) {
+            files.push(file);
+        }
+    }
+    // The parts are saved side by side, so they need different names.
+    let mut names = BTreeSet::new();
+    for file in &files {
+        if !names.insert(file.file_name()) {
+            problems.push(format!(
+                "{who}: two parts are saved as \"{}\"",
+                file.file_name()
+            ));
+        }
+    }
+    (problems.len() == before).then_some(files)
+}
+
 /// One `[[model]]` entry: `None` if anything about it is wrong (the problems are recorded).
 fn parse_model(
     table: &Table,
@@ -537,23 +649,7 @@ fn parse_model(
     let name = text_field(table, "name", who, problems);
     let role = choice_field(table, "role", who, &Role::ALL, Role::label, problems);
     let class = choice_field(table, "class", who, &TIERS, Tier::label, problems);
-    let url = checked_field(
-        table,
-        "url",
-        who,
-        valid_url,
-        "an https:// address ending in a file name",
-        problems,
-    );
-    let sha256 = checked_field(
-        table,
-        "sha256",
-        who,
-        valid_sha256,
-        "64 lowercase hex digits",
-        problems,
-    );
-    let size_bytes = size_field(table, who, problems);
+    let files = files_field(table, who, problems);
     let licence = text_field(table, "licence", who, problems);
     let licence_url = licence_url_field(table, who, problems);
     let served_as = checked_field(
@@ -569,10 +665,13 @@ fn parse_model(
     {
         problems.push(format!("{who}: the id is used twice"));
     }
-    if let Some(url) = &url
-        && !urls.insert(url.clone())
-    {
-        problems.push(format!("{who}: the same `url` is listed twice"));
+    for file in files.iter().flatten() {
+        if !urls.insert(file.url.clone()) {
+            problems.push(format!(
+                "{who}: the same `url` is listed twice ({})",
+                file.url
+            ));
+        }
     }
     if problems.len() > before {
         return None;
@@ -582,9 +681,7 @@ fn parse_model(
         name: name?,
         role: role?,
         class: class?,
-        url: url?,
-        sha256: sha256?,
-        size_bytes: size_bytes?,
+        files: files?,
         licence: licence?,
         licence_url,
         served_as: served_as?,
@@ -845,7 +942,7 @@ mod tests {
         assert_eq!(ids(Tier::Standard), (turbo, "qwen3-14b", None, kokoro));
         assert_eq!(
             ids(Tier::Power),
-            (turbo, "qwen3-coder-30b-a3b", Some("qwen3.8-27b"), kokoro)
+            (turbo, "qwen3-coder-30b-a3b", Some("qwen4-35b-a3b"), kokoro)
         );
     }
 
@@ -857,25 +954,32 @@ mod tests {
             assert!(!m.name.trim().is_empty(), "{who}: name");
             // The smallest is the YuNet face detector, at 233 kB; anything far below that is a
             // truncated file or an error page, not a model.
-            assert!(m.size_bytes > 100_000, "{who}: a model is more than 100 kB");
-            assert!(valid_sha256(&m.sha256), "{who}: sha256");
+            assert!(!m.files.is_empty(), "{who}: files");
+            assert!(
+                m.files.len() != 1 || m.size_bytes() > 100_000,
+                "{who}: more than 100 kB"
+            );
             assert!(!m.licence.trim().is_empty(), "{who}: licence");
             assert!(
                 m.licence_url.as_deref().is_some_and(valid_url),
                 "{who}: the licence must come with a link, it is shown before downloading"
             );
-            assert!(!m.file_name().is_empty(), "{who}: file name");
             assert!(valid_served_name(&m.served_as), "{who}: served_as");
-            // A commit, not a branch: see docs/stack/model-hosting.md.
-            let pinned = m
-                .url
-                .split('/')
-                .any(|part| part.len() == 40 && valid_sha1(part));
-            assert!(
-                pinned,
-                "{who}: the url must name a commit, not a branch: {}",
-                m.url
-            );
+            for f in &m.files {
+                assert!(f.size_bytes > 100_000, "{who}: a file is more than 100 kB");
+                assert!(valid_sha256(&f.sha256), "{who}: sha256");
+                assert!(!f.file_name().is_empty(), "{who}: file name");
+                // A commit, not a branch: see docs/stack/model-hosting.md.
+                let pinned = f
+                    .url
+                    .split('/')
+                    .any(|part| part.len() == 40 && valid_sha1(part));
+                assert!(
+                    pinned,
+                    "{who}: the url must name a commit, not a branch: {}",
+                    f.url
+                );
+            }
         }
     }
 
@@ -924,12 +1028,14 @@ mod tests {
     fn file_names_are_unique() {
         let mut seen = BTreeSet::new();
         for m in Catalogue::builtin().models() {
-            assert!(
-                seen.insert(m.file_name()),
-                "{} reuses the file name {}",
-                m.id,
-                m.file_name()
-            );
+            for f in &m.files {
+                assert!(
+                    seen.insert(f.file_name()),
+                    "{} reuses the file name {}",
+                    m.id,
+                    f.file_name()
+                );
+            }
         }
     }
 
@@ -946,7 +1052,7 @@ mod tests {
         let power = c.set(Tier::Power);
         assert_eq!(power.jobs().len(), 4);
         assert_eq!(power.models().len(), 4);
-        let by_hand: u64 = power.models().iter().map(|m| m.size_bytes).sum();
+        let by_hand: u64 = power.models().iter().map(|m| m.size_bytes()).sum();
         assert_eq!(power.size_bytes(), by_hand);
         assert_eq!(
             c.set(Tier::Minimal).jobs().len(),
@@ -1108,6 +1214,85 @@ mod tests {
         rejects("[meta]", "[metadata]", "unknown section `metadata`");
     }
 
+    /// The shipped file with Whisper small split into `parts` (TOML for its `[[model.part]]`
+    /// tables), and `extra` (lines) left on the model itself.
+    fn whisper_in_parts(extra: &str, parts: &str) -> String {
+        let text = builtin_text();
+        let start = text.find("id = \"whisper-small\"").unwrap();
+        let end = start + text[start..].find("\n\n").unwrap();
+        let kept: Vec<&str> = text[start..end]
+            .lines()
+            .filter(|l| !FILE_FIELDS.iter().any(|f| l.starts_with(&format!("{f} ="))))
+            .collect();
+        format!(
+            "{}{}\n{extra}\n{parts}{}",
+            &text[..start],
+            kept.join("\n"),
+            &text[end..]
+        )
+    }
+
+    fn part(name: &str, sha_digit: char) -> String {
+        format!(
+            "[[model.part]]\nurl = \"https://h/{}/{name}\"\nsha256 = \"{}\"\nsize_bytes = 1000\n",
+            "a".repeat(40),
+            sha_digit.to_string().repeat(64)
+        )
+    }
+
+    #[test]
+    fn a_model_can_be_split_into_parts() {
+        let text = whisper_in_parts("", &(part("m-1.gguf", '1') + &part("m-2.gguf", '2')));
+        let c = Catalogue::parse(&text).unwrap();
+        let m = c.model("whisper-small").unwrap();
+        assert_eq!(m.files.len(), 2);
+        assert_eq!(
+            m.file_name(),
+            "m-1.gguf",
+            "a server is given the first part"
+        );
+        assert_eq!(m.files[1].file_name(), "m-2.gguf");
+        assert_eq!(m.size_bytes(), 2000);
+    }
+
+    #[test]
+    fn split_models_are_checked() {
+        let two = part("m-1.gguf", '1') + &part("m-2.gguf", '2');
+        let cases = [
+            (
+                whisper_in_parts("", &part("m-1.gguf", '1')),
+                "`[[model.part]]` is for two parts or more",
+            ),
+            (
+                whisper_in_parts("size_bytes = 5", &two),
+                "gives `url`, `sha256` and `size_bytes` in each `[[model.part]]`, not on the model",
+            ),
+            (
+                whisper_in_parts("", &(part("m-1.gguf", '1') + &part("m-2.gguf", 'X'))),
+                "model `whisper-small` part 2: `sha256` must be 64 lowercase hex digits",
+            ),
+            (
+                whisper_in_parts("", &(two.clone() + "licence = \"MIT\"\n")),
+                "model `whisper-small` part 2: unknown field `licence`",
+            ),
+            (
+                whisper_in_parts("", &(part("m.gguf", '1') + &part("m.gguf", '2'))),
+                "two parts are saved as \"m.gguf\"",
+            ),
+            (
+                whisper_in_parts("part = 3", ""),
+                "`part` must be a list of `[[model.part]]` tables, found integer",
+            ),
+        ];
+        for (text, expected) in cases {
+            let message = error_of(&text);
+            assert!(
+                message.contains(expected),
+                "expected {expected:?} in:\n{message}"
+            );
+        }
+    }
+
     #[test]
     fn duplicates_are_rejected() {
         rejects(
@@ -1117,8 +1302,8 @@ mod tests {
         );
         let c = Catalogue::builtin();
         let (eight, fourteen) = (
-            &c.model("qwen3-8b").unwrap().url,
-            &c.model("qwen3-14b").unwrap().url,
+            &c.model("qwen3-8b").unwrap().files[0].url,
+            &c.model("qwen3-14b").unwrap().files[0].url,
         );
         rejects(eight, fourteen, "the same `url` is listed twice");
     }
@@ -1178,8 +1363,8 @@ mod tests {
             "`extreme` is not a size class",
         );
         rejects(
-            "reasoning = \"qwen3.8-27b\"",
-            "thinking = \"qwen3.8-27b\"",
+            "reasoning = \"qwen4-35b-a3b\"",
+            "thinking = \"qwen4-35b-a3b\"",
             "unknown job `thinking`",
         );
         rejects(
@@ -1192,7 +1377,7 @@ mod tests {
     #[test]
     fn the_reasoning_model_must_differ_from_the_chat_model() {
         rejects(
-            "reasoning = \"qwen3.8-27b\"",
+            "reasoning = \"qwen4-35b-a3b\"",
             "reasoning = \"qwen3-coder-30b-a3b\"",
             "`chat` and `reasoning` are the same model",
         );
@@ -1250,7 +1435,7 @@ mod tests {
             "the client's default fast model"
         );
         assert_eq!(
-            served("qwen3.8-27b"),
+            served("qwen4-35b-a3b"),
             "qwen-reasoner",
             "what the smart and think profiles ask for"
         );
