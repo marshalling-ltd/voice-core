@@ -56,3 +56,10 @@ Branch off `master` and make sure `make check` passes before you push.
 make requirements   # one-time tool setup (on Linux also: sudo apt-get install -y libasound2-dev pkg-config build-essential)
 make check          # run before every commit and PR
 ```
+
+## 📄 Licence
+
+Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+Copyright © 2026 Marshalling d.o.o.
+
+The models the catalogue downloads are not part of this library and keep their own licences.

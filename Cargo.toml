@@ -3,6 +3,7 @@ name = "voice-core"
 version = "0.2.0"
 edition = "2024"
 authors = ["marshalling"]
+license = "MIT OR Apache-2.0"
 publish = false
 description = "The shared voice parts: microphone, playback, speech, transcription, model downloads, hardware and the admin lock."
 

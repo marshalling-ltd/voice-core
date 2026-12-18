@@ -6,7 +6,7 @@ repo_name: marshalling-ltd/voice-core
 edit_uri: edit/master/docs/
 exclude_docs: |
   requirements.txt
-copyright: Copyright &copy; 2026 Marshalling Ltd.
+copyright: Copyright &copy; 2026 Marshalling d.o.o.
 
 theme:
   name: material
